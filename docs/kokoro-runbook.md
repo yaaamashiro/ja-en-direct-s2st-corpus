@@ -9,20 +9,20 @@ JParaCrawl v3 → jparacrawl-filtering → text corpus export
 → Kokoro-82M (native 24 kHz) → 16 kHz / mono / PCM16 WAV → Whisper QC
 ```
 
-`jparacrawl-filtering` handles filtering, deduplication, selection of 300,000 pairs, and the train/dev split. Run its `scripts/export_text_corpus.py` script to produce the two input files for this pipeline, `manifest.jsonl` and `summary.json`.
-
-By default, `configs/production-kokoro-jparacrawl.yaml` validates the following files.
+For a fresh build, use the three-split export from `jparacrawl-filtering/scripts/export_text_corpus.py`. The L4 profile reads both files from the new production workspace.
 
 ```text
-/content/drive/MyDrive/jparacrawl-filtering/outputs/text-corpus/manifest.jsonl
-/content/drive/MyDrive/jparacrawl-filtering/outputs/text-corpus/summary.json
+/content/drive/MyDrive/jparacrawl-filtering-302k/outputs/text-corpus/manifest.jsonl
+/content/drive/MyDrive/jparacrawl-filtering-302k/outputs/text-corpus/summary.json
 ```
 
-Validation checks the summary's completion flag, corpus, and counts, the actual file's SHA-256 digest, and each record's ID uniqueness, nonempty text, split, corpus, and length bin. The configurable expected counts default to 300,000 total, 298,000 train, 2,000 dev, and zero test. Validation streams the records and preserves their contents and order. The official KPipeline receives the exported text as-is. G2P and QC evaluation normalization take place within their respective stages.
+Validation checks the summary's completion flag, corpus, and counts, the actual file's SHA-256 digest, and each record's ID uniqueness, nonempty text, split, corpus, and length bin. The configurable expected counts default to 302,000 total, 298,000 train, 2,000 dev, and 2,000 test. Validation streams the records and preserves their contents and order. The official KPipeline receives the exported text as-is. G2P and QC evaluation normalization take place within their respective stages.
 
 ## Running in Colab
 
-The notebook targets an NVIDIA L4 and uses `production-kokoro-jparacrawl-l4.yaml`. Generation requires CUDA and at least 20 GiB of VRAM. BF16 support is optional. A different GPU produces a warning with the target and actual GPU names. A T4 falls below the VRAM requirement. The original `production-kokoro-jparacrawl.yaml` profile is also available. Kokoro runs in float32 and Whisper in float16, in separate phases. The defaults are one Kokoro worker and an ASR batch size of eight. Clear any Qwen `S2ST_TTS_BATCH_SIZE` override before using the Kokoro CLI.
+The notebook targets an NVIDIA L4 and uses `production-kokoro-jparacrawl-l4-302k.yaml`. Generation requires CUDA and at least 20 GiB of VRAM. BF16 support is optional. A different GPU produces a warning with the target and actual GPU names. A T4 falls below the VRAM requirement. The original `production-kokoro-jparacrawl.yaml` profile is also available. Kokoro runs in float32 and Whisper in float16, in separate phases. The defaults are one Kokoro worker and an ASR batch size of eight. Clear any Qwen `S2ST_TTS_BATCH_SIZE` override before using the Kokoro CLI.
+
+For an existing 300,000-pair run, set `LEGACY_300K = True` in cell 2. This requires the saved Drive YAML in the original project directory. Both original YAML templates remain available. Keep the old export and output paths unchanged. The new profile stores its configuration, smoke tests, tuning reports and production outputs in a separate `production-302k/` directory.
 
 Choose the cells for your current stage.
 
@@ -38,11 +38,11 @@ Cell 1 mounts Drive, fetches the code, and installs dependencies. In the same ru
 The generation CLI requires `--allow-production`. To defer publication as the notebook does, run `run-remaining-shards --skip-consolidate`, then run `consolidate` separately.
 
 ```bash
-python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4.yaml prepare
-python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4.yaml smoke-test --pairs 10
-python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4.yaml smoke-test --pairs 100
+python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4-302k.yaml prepare
+python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4-302k.yaml smoke-test --pairs 10
+python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4-302k.yaml smoke-test --pairs 100
 # Optional benchmark after reviewing the smoke-test results
-python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4.yaml smoke-test --pairs 1000
+python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4-302k.yaml smoke-test --pairs 1000
 ```
 
 The notebook uses its virtual environment's `PYTHON` and the Drive configuration `kokoro-jparacrawl-l4-config.yaml`. The 10- and 100-pair smoke tests take the first records in export order. The 1,000-pair benchmark requests 20/150/400/330/100 training pairs from length bins 0/1/2/3/4, ranks pair IDs by SHA-256 with seed 42, and restores input order. By default, the CLI stops on a shortfall and reports the input path, affected bins, and available training counts. With `--benchmark-shortfall redistribute`, the sampler caps each short bin at its available count and reallocates the deficit by the original quota weights, using largest remainders and bin ID for ties. An insufficient overall count still stops the run. Set `--benchmark-seed` to choose the seed. The sampled records retain their text and splits. `input.selection.json` and the release summary record the method, seed, quotas, source SHA-256, and selected IDs. Each size writes to `kokoro-l4-smoke/pairs-N/production/`. Use a fresh smoke output directory if it contains an earlier 1,000-pair benchmark that selected the first records.
@@ -50,10 +50,10 @@ The notebook uses its virtual environment's `PYTHON` and the Drive configuration
 ## L4 performance tuning
 
 ```bash
-python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4.yaml benchmark-performance --stage tts
-python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4.yaml benchmark-performance --stage asr
+python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4-302k.yaml benchmark-performance --stage tts
+python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4-302k.yaml benchmark-performance --stage asr
 # Run both stages in sequence in the same runtime
-python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4.yaml benchmark-performance --stage all
+python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4-302k.yaml benchmark-performance --stage all
 ```
 
 TTS tuning uses 200 training pairs with seed 42 and requested length-bin quotas of 4/30/80/66/20. When a bin is short, redistribution preserves the total without duplicating records. Logs and selection metadata record the requested and actual quotas, available training counts, and the policy. All worker counts (1, 2, 4, and 6 by default) use the same text and voices. Audio goes to the local SSD at `/content/kokoro-l4-benchmark`. Results, timestamped snapshots, and logs go to Drive under `kokoro-performance/`, with the latest report at `l4-performance.json`. The report also records input and audio SHA-256 digests. Override candidates and paths with `--local-dir`, `--report-dir`, `--workers 1 2 4 6`, and `--asr-batches 8 16 24 32`. Include eight workers explicitly to test that count. Each TTS benchmark creates a fresh local run so the measured time reflects new generation.
@@ -77,7 +77,7 @@ Implementation and historical validation details are in the [L4 implementation r
 The default voices are Japanese `jf_alpha` and English `af_heart`, each at speed 1.0. They are distinct speakers. The pipeline pins official `kokoro==0.9.4` and model revision `f3ff3571791e39611d31c381e3a41a3af07b4987` and fetches the voice tensors from the same revision. The Japanese and English KPipeline instances share a KModel. The pipeline concatenates all nonempty chunks in order. An utterance with zero nonempty chunks is a generation failure.
 
 ```bash
-python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4.yaml voice-samples --output-dir /content/drive/MyDrive/ja-en-direct-s2st-corpus/kokoro-voice-samples --en-voices af_heart af_bella am_adam
+python -m s2st_corpus.cli --config configs/production-kokoro-jparacrawl-l4-302k.yaml voice-samples --output-dir /content/drive/MyDrive/ja-en-direct-s2st-corpus/production-302k/kokoro-voice-samples --en-voices af_heart af_bella am_adam
 ```
 
 Japanese samples use a fixed sentence with `jf_alpha`, `jf_gongitsune`, `jf_nezumi`, `jf_tebukuro`, and `jm_kumo`. Samples are saved separately from production data. Choose the voices before the smoke tests. Changing voice, speed, model, input, or QC settings in an existing output directory triggers a `provenance mismatch`. Restore the original settings or choose a new output directory.
@@ -85,7 +85,7 @@ Japanese samples use a fixed sentence with `jf_alpha`, `jf_gongitsune`, `jf_nezu
 ## Storage and resuming
 
 ```text
-MyDrive/ja-en-direct-s2st-corpus/
+MyDrive/ja-en-direct-s2st-corpus/production-302k/
 ├── kokoro-jparacrawl-l4-config.yaml
 ├── kokoro-logs/                    # Streaming execution logs
 ├── kokoro-environment/             # pip freeze and implementation commit
@@ -125,6 +125,19 @@ RTF divides TTS inference wall time by generated audio duration. Use `tts_load_s
 After production, run `consolidate` and check for `complete: true` and `missing_shards: []`. Use `consolidate --allow-incomplete` for an interim release.
 
 For external manifests, `consolidate --audio-verification inventory` compares per-shard file listings with the saved QC records. It checks that WAVs exist and relies on the recorded format and SHA-256 rather than reopening audio files. The summary records `audio_verification: inventory`. Use the default `full` mode to revalidate WAV contents, format, and SHA-256. Consolidation can run on CPU.
+
+## Add Test to the frozen release
+
+1. Run the [upstream CPU migration](https://github.com/Yaaamashiro/jparacrawl-filtering/blob/main/notebooks/migrate_add_test.ipynb) once. It writes `manifest.jsonl`, `summary.json` and `test.jsonl` under `MyDrive/jparacrawl-filtering/outputs/text-corpus-v2/`. This export must contain the original bytes followed by the independent Test rows. A fresh three-way split cannot establish that identity.
+2. Open the [one-time speech migration](https://colab.research.google.com/github/Yaaamashiro/ja-en-direct-s2st-corpus/blob/main/notebooks/colab_migrate_add_test.ipynb) on an L4. Choose **Runtime → Run all** and authorize Drive. Use one writer. The companion script reads the original YAML and compares the installed runtime, dictionary hashes and generation settings with the frozen release. It verifies the old release checksums, input prefix, Test suffix, unique IDs and both languages independently before synthesis.
+3. After a disconnect, run all cells again. Four Test shards use the normal resume and checkpoint logic. Completed shards and checkpointed utterances are reused. The pipeline regenerates only uncheckpointed orphans. Logs are in the project root under `add-test-*.log`.
+4. Check `MyDrive/ja-en-direct-s2st-corpus/migration-add-test/manifests/releases/summary.json` for `complete: true`. Inspect `dev_test_comparison` before and after QC. Lengths use upstream bins, Japanese characters and whitespace-separated English words. Hours cover successful generations before QC and accepted pairs after QC. CER and WER include only measured attempts. Differences never trigger resampling. Test size is the actual number of passing pairs.
+
+The migration uses the original four workers, Whisper batch eight, pinned voices, revisions, normalization and thresholds. It checks every successful legacy WAV reference against the shard inventory and checks the stored hashes against the frozen manifest identity. It does not reopen old WAV contents. New Test WAVs receive full validation. Keep both `kokoro-jparacrawl-l4/` and `migration-add-test/test-only/` in place. Absolute WAV paths point into those two directories. The new release contains no WAV copies.
+
+The combined `all.jsonl` and `accepted.jsonl` begin with the complete original byte streams. Train and dev files retain their SHA-256 digests. The summary records the old and new file hashes, Test input and release hashes, and ordered per-split text and speech hashes. Speech hashes use absolute `ja_wav_16k` and `en_wav_16k` as `ja_audio` and `en_audio`. Path rebasing changes speech hashes. Compare hashes using the same paths and order as the saved artifacts.
+
+For an existing S2UT checkpoint, retain the original training manifest and dataset lock. The combined file has a new digest. Use the new `test.jsonl` with the downstream speech manifest preparation step and the project directory as the common corpus root. Write derived data outside that root. The training export in `benchmark_data.py` skips Test. Keep evaluation separate and never replace the checkpoint's registered input.
 
 ## Verification
 
